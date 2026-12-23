@@ -47,25 +47,55 @@ jobs:
           echo "=== Struktur folder hasil extract ==="
           find _tmp -maxdepth 3 -type d
 
-          # 1. Cari index.html dan salin isinya sebagai root www/
-          INDEX_PATH=$(find _tmp -iname 'index.html' | head -n 1 || true)
-          if [ -z "$INDEX_PATH" ]; then
-            echo "index.html TIDAK KETEMU!"
-            exit 1
-          fi
-          WEBROOT=$(dirname "$INDEX_PATH")
-          cp -rf "$WEBROOT/." www/
+          unwrap_dir() {
+            local DIR="$1"
+            while true; do
+              local COUNT
+              COUNT=$(ls -A "$DIR" | wc -l)
+              if [ "$COUNT" -eq 1 ]; then
+                local ONLY
+                ONLY=$(ls -A "$DIR")
+                if [ -d "$DIR/$ONLY" ]; then
+                  case "$(echo "$ONLY" | tr '[:upper:]' '[:lower:]')" in
+                    images|media|content|cordova-js-src|images1) break ;;
+                  esac
+                  DIR="$DIR/$ONLY"
+                  continue
+                fi
+              fi
+              break
+            done
+            echo "$DIR"
+          }
 
-          # 2. Gabungkan isi data.zip ke www/
-          if [ "$WEBROOT" != "_tmp/z_data" ]; then
-            if [ -d "_tmp/z_data/www" ] && [ "$(ls -A _tmp/z_data | wc -l)" -eq 1 ]; then
-              cp -rf _tmp/z_data/www/. www/
-            else
-              cp -rf _tmp/z_data/. www/
-            fi
+          # 1. Tentukan root data.zip & file.zip secara terpisah (tidak ada yang terlewati)
+          DATA_MARKER=$(find _tmp/z_data -maxdepth 3 \( -iname 'data.js' -o -iname 'c2runtime.js' \) | head -n 1 || true)
+          if [ -n "$DATA_MARKER" ]; then
+            DATA_DIR=$(dirname "$DATA_MARKER")
+          else
+            DATA_DIR=$(unwrap_dir _tmp/z_data)
           fi
 
-          # 3. Fungsi gabung isi images.zip & images1.zip tepat ke www/images/
+          FILE_MARKER=$(find _tmp/z_file -maxdepth 3 \( -iname 'appmanifest.json' -o -iname 'cordova.js' \) | head -n 1 || true)
+          if [ -n "$FILE_MARKER" ]; then
+            FILE_DIR=$(dirname "$FILE_MARKER")
+          else
+            FILE_DIR=$(unwrap_dir _tmp/z_file)
+          fi
+
+          echo "DATA_DIR: $DATA_DIR"
+          echo "FILE_DIR: $FILE_DIR"
+
+          if [ -f "$DATA_DIR/index.html" ] && [ -f "$FILE_DIR/index.html" ]; then
+            echo "Peringatan: index.html ada di data.zip DAN file.zip:"
+            sha256sum "$DATA_DIR/index.html" "$FILE_DIR/index.html"
+          fi
+
+          # Salin keduanya ke www/ (file.zip menimpa jika ada nama file kembar)
+          cp -rf "$DATA_DIR/." www/
+          cp -rf "$FILE_DIR/." www/
+
+          # 2. Gabungkan isi images.zip & images1.zip ke www/images/
           mkdir -p www/images
           merge_to_images() {
             local SRC="$1"
@@ -91,7 +121,7 @@ jobs:
           merge_to_images _tmp/z_images
           merge_to_images _tmp/z_images1
 
-          # 4. Pastikan isi media.zip masuk tepat ke www/media/
+          # 3. Pastikan isi media.zip masuk ke www/media/
           mkdir -p www/media
           if [ -d "_tmp/z_media/media/media" ]; then
             cp -rf _tmp/z_media/media/media/. www/media/
@@ -105,9 +135,11 @@ jobs:
           fi
 
           echo "=== Ringkasan folder www/ ==="
-          ls -la www
+          echo "File dari file.zip: $(find _tmp/z_file -type f | wc -l)"
+          echo "File dari data.zip: $(find _tmp/z_data -type f | wc -l)"
           echo "File dari images.zip: $(find _tmp/z_images -type f | wc -l)"
           echo "File dari images1.zip: $(find _tmp/z_images1 -type f | wc -l)"
+          echo "File dari media.zip: $(find _tmp/z_media -type f | wc -l)"
           echo "Jumlah file www/images/: $(find www/images -type f | wc -l)"
           echo "Jumlah file www/media/: $(find www/media -type f | wc -l)"
           echo "Total semua file www/: $(find www -type f | wc -l)"
