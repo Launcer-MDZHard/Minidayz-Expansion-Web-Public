@@ -1,1 +1,86 @@
+# Deploy game dari arsip zip hasil extract ke GitHub Pages (tanpa Jekyll)
+# Folder www tidak perlu disimpan di repo: runner memindahkan hasil extract ke www sementara untuk pengecekan
+name: Browser play (GitHub Pages)
 
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Extract data.zip + images.zip + file.zip + media.zip
+        run: |
+          mkdir -p staging
+
+          unzip -o data.zip -d staging
+          unzip -o images.zip -d staging
+          unzip -o images1.zip -d staging
+          unzip -o file.zip -d staging
+          unzip -o media.zip -d staging
+
+          echo "Total file hasil extract:"
+          find staging -type f | wc -l
+
+          echo "Isi folder staging:"
+          find staging -maxdepth 5
+
+      - name: Cari lokasi index.html & siapkan folder www di runner
+        id: findroot
+        run: |
+          INDEX_PATH=$(find staging -iname 'index.html' | head -n 1)
+
+          if [ -z "$INDEX_PATH" ]; then
+            echo "index.html TIDAK KETEMU!"
+            exit 1
+          fi
+
+          WEBROOT=$(dirname "$INDEX_PATH")
+
+          echo "Ketemu index.html di: $WEBROOT"
+          echo "Isi folder:"
+          find "$WEBROOT" -maxdepth 1
+
+          # Pindahkan hasil extract ke folder www sementara di runner (tidak mengubah repo)
+          rm -rf www
+          mv "$WEBROOT" www
+
+          echo "webroot=www" >> "$GITHUB_OUTPUT"
+
+      - name: www is the released game
+        run: node tools/check-www.cjs check www www-manifest.json
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.findroot.outputs.webroot }}
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
