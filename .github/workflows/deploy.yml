@@ -1,5 +1,4 @@
-# Deploy game dari arsip zip hasil extract ke GitHub Pages (tanpa Jekyll)
-# Folder www tidak perlu disimpan di repo: runner memindahkan hasil extract ke www sementara untuk pengecekan
+# Gabungan deploy arsip zip ke GitHub Pages + validasi manifest (www hanya sementara di runner)
 name: Browser play (GitHub Pages)
 
 on:
@@ -28,58 +27,101 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Extract data.zip + images.zip + file.zip + media.zip
+      - name: Extract dan gabungkan semua zip ke folder www di runner
         run: |
-          mkdir -p staging
+          set -e
+          rm -rf _tmp www
+          mkdir -p _tmp/z_file _tmp/z_data _tmp/z_images _tmp/z_images1 _tmp/z_media www
 
-          unzip -o data.zip -d staging
-          unzip -o images.zip -d staging
-          unzip -o images1.zip -d staging
-          unzip -o file.zip -d staging
-          unzip -o media.zip -d staging
+          unzip -qo file.zip -d _tmp/z_file
+          unzip -qo data.zip -d _tmp/z_data
+          unzip -qo images.zip -d _tmp/z_images
+          unzip -qo images1.zip -d _tmp/z_images1
+          unzip -qo media.zip -d _tmp/z_media
 
-          echo "Total file hasil extract:"
-          find staging -type f | wc -l
+          echo "=== Struktur folder hasil extract ==="
+          find _tmp -maxdepth 3 -type d
 
-          echo "Isi folder staging:"
-          find staging -maxdepth 5
-
-      - name: Cari lokasi index.html & siapkan folder www di runner
-        id: findroot
-        run: |
-          INDEX_PATH=$(find staging -iname 'index.html' | head -n 1)
-
+          # 1. Cari index.html dan salin isinya sebagai root www/
+          INDEX_PATH=$(find _tmp -iname 'index.html' | head -n 1 || true)
           if [ -z "$INDEX_PATH" ]; then
             echo "index.html TIDAK KETEMU!"
             exit 1
           fi
-
           WEBROOT=$(dirname "$INDEX_PATH")
+          cp -rf "$WEBROOT/." www/
 
-          echo "Ketemu index.html di: $WEBROOT"
-          echo "Isi folder:"
-          find "$WEBROOT" -maxdepth 1
+          # 2. Gabungkan isi data.zip ke www/
+          if [ "$WEBROOT" != "_tmp/z_data" ]; then
+            if [ -d "_tmp/z_data/www" ] && [ "$(ls -A _tmp/z_data | wc -l)" -eq 1 ]; then
+              cp -rf _tmp/z_data/www/. www/
+            else
+              cp -rf _tmp/z_data/. www/
+            fi
+          fi
 
-          # Pindahkan hasil extract ke folder www sementara di runner (tidak mengubah repo)
-          rm -rf www
-          mv "$WEBROOT" www
+          # 3. Fungsi gabung isi images.zip & images1.zip tepat ke www/images/
+          mkdir -p www/images
+          merge_to_images() {
+            local SRC="$1"
+            if [ -d "$SRC/images/images" ]; then
+              cp -rf "$SRC/images/images/." www/images/
+            else
+              local IMG_DIR
+              IMG_DIR=$(find "$SRC" -mindepth 1 -maxdepth 3 -type d -iname 'images' | head -n 1 || true)
+              if [ -n "$IMG_DIR" ]; then
+                cp -rf "$IMG_DIR/." www/images/
+              else
+                local IMG1_DIR
+                IMG1_DIR=$(find "$SRC" -mindepth 1 -maxdepth 1 -type d -iname 'images1' | head -n 1 || true)
+                if [ -n "$IMG1_DIR" ] && [ "$(ls -A "$SRC" | wc -l)" -eq 1 ]; then
+                  cp -rf "$IMG1_DIR/." www/images/
+                else
+                  cp -rf "$SRC/." www/images/
+                fi
+              fi
+            fi
+          }
 
-          echo "webroot=www" >> "$GITHUB_OUTPUT"
+          merge_to_images _tmp/z_images
+          merge_to_images _tmp/z_images1
+
+          # 4. Pastikan isi media.zip masuk tepat ke www/media/
+          mkdir -p www/media
+          if [ -d "_tmp/z_media/media/media" ]; then
+            cp -rf _tmp/z_media/media/media/. www/media/
+          else
+            MED_DIR=$(find _tmp/z_media -mindepth 1 -maxdepth 3 -type d -iname 'media' | head -n 1 || true)
+            if [ -n "$MED_DIR" ]; then
+              cp -rf "$MED_DIR/." www/media/
+            else
+              cp -rf _tmp/z_media/. www/media/
+            fi
+          fi
+
+          echo "=== Ringkasan folder www/ ==="
+          ls -la www
+          echo "File dari images.zip: $(find _tmp/z_images -type f | wc -l)"
+          echo "File dari images1.zip: $(find _tmp/z_images1 -type f | wc -l)"
+          echo "Jumlah file www/images/: $(find www/images -type f | wc -l)"
+          echo "Jumlah file www/media/: $(find www/media -type f | wc -l)"
+          echo "Total semua file www/: $(find www -type f | wc -l)"
 
       - name: www is the released game
         run: node tools/check-www.cjs check www www-manifest.json
 
       - name: Setup Pages
-        uses: actions/checkout@v4
+        uses: actions/configure-pages@v5
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ${{ steps.findroot.outputs.webroot }}
+          path: www
 
       - name: Deploy to GitHub Pages
         id: deployment
