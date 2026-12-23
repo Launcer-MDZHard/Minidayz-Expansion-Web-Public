@@ -74,7 +74,7 @@ jobs:
         run: node tools/check-www.cjs check www www-manifest.json
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/checkout@v4
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
